@@ -1,6 +1,6 @@
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { api, type Edge, type Linking, type Peer, type Side, type State, type Use } from "./api";
+import { api, type Edge, type Files, type Linking, type Peer, type Side, type State, type Use } from "./api";
 import { errorText, t } from "./i18n";
 import { Icon, kindIcon, type IconName } from "./icons";
 
@@ -18,6 +18,13 @@ function Status({ state, peer }: { state: State; peer: Peer }) {
     {!session && drives && state.trouble === "unreachable" && <p className="note">{errorText("unreachable")}</p>}
   </section>;
 }
+
+const amount = (bytes: number) => bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
+
+const Moving = ({ files }: { files: Files }) => files.stage === "moving"
+  ? files.count > 0 && <section className="card"><div className="row"><span className="grow cut">{t.files.moving(files.count, files.coming)}</span><span className="sub">{amount(files.done)} / {amount(files.size)}</span></div>
+    <progress max={files.size || 1} value={files.done} aria-label={t.files.moving(files.count, files.coming)} /></section>
+  : <p className={`note ${files.stage === "ready" || files.stage === "sent" ? "" : "bad"}`} role="status">{t.files[files.stage]}</p>;
 
 const SIDES: Side[] = ["top", "left", "right", "bottom"];
 
@@ -145,6 +152,7 @@ function App() {
     {!state.able && <Allow />}
     {!peer && <p className="empty">{drives ? t.noneDrives : t.noneObeys}</p>}
     {peers.map(one => <Status key={one.id} state={state} peer={one} />)}
+    {state.files && <Moving files={state.files} />}
     {drives && peer && <>
       <Place state={state} peer={peer} />
       <Through edge={state.edge} />

@@ -15,9 +15,11 @@ export type Linking =
   | { stage: "bluetooth"; code: string } | { stage: "done"; name: string; kind: string } | { stage: "failed"; error: string };
 /** `took`: milliseconds that an answer takes; `here`: the cursor is on the computer that obeys. */
 export type Session = { peer: string; way: Way; took: number | null; here: boolean };
+/** `coming`: from the other computer to this one. Sizes are bytes. */
+export type Files = { stage: "moving" | "ready" | "sent" | "failed" | "files_too_large" | "files_unreadable"; coming: boolean; count: number; size: number; done: number };
 export type State = {
   role: "drives" | "obeys"; name: string; address: string | null; wifi_error: string | null; bluetooth: { on: boolean }; peers: Peer[]; session: Session | null;
-  trouble: string | null; side: Side; edge: Edge; clipboard: boolean; speed: number; paused: boolean; able: boolean; linking: Linking | null;
+  trouble: string | null; side: Side; edge: Edge; clipboard: boolean; speed: number; paused: boolean; able: boolean; linking: Linking | null; files: Files | null;
 };
 
 export const api = {

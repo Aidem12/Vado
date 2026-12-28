@@ -1,6 +1,7 @@
 //! One computer drives another one, over a connection that stays open. See "Driving" in docs/protocol.md.
 use crate::border::{Desk, Item};
 use crate::clipboard::{Clipboard, Exchange};
+use crate::files::Carrier;
 use crate::input::{take, Event, CLIP_MAX};
 use crate::service::log;
 use crate::system::readable;
@@ -89,22 +90,23 @@ fn add(all: &mut Vec<Event>, event: Event) {
     }
 }
 
-/// Asks to drive the other computer, which says how big its desktop is. Returns whether it knows about clipboards.
-pub fn begin(link: &mut Link, desk: &Desk) -> Result<bool> {
+/// Asks to drive the other computer, which says how big its desktop is. `files` is whether they can go
+/// this way. Returns whether it knows about clipboards, and whether files can go.
+pub fn begin(link: &mut Link, desk: &Desk, files: bool) -> Result<(bool, bool)> {
     link.patience(ANSWER)?;
-    send_message(link, "drive", json!({ "protocol": PROTOCOL, "clipboard": CLIPBOARD }))?;
+    send_message(link, "drive", json!({ "protocol": PROTOCOL, "clipboard": CLIPBOARD, "files": files }))?;
     let answer = read_message(link, &["ready", "reject"])?;
     if answer["type"] == "reject" {
         return fail(answer["reason"].as_str().unwrap_or("protocol"));
     }
     let size = |key: &str| answer[key].as_u64().and_then(|value| u16::try_from(value).ok()).unwrap_or(0);
     desk.set_size(size("width"), size("height"));
-    Ok(answer["clipboard"] == json!(CLIPBOARD))
+    Ok((answer["clipboard"] == json!(CLIPBOARD), files && answer["files"] == json!(true)))
 }
 
 /// Sends what the desk says, until `over` or an error. `over` is asked with each ping; `took` gets how long an answer takes.
-/// `board` is None when the other computer does not know about clipboards.
-pub fn drive(link: &mut Link, desk: &Desk, pace: Pace, board: Option<&Clipboard>, over: impl Fn() -> bool, took: impl Fn(Duration)) -> Result<()> {
+/// `board` is None when the other computer does not know about clipboards, and `carrier` when files cannot go.
+pub fn drive(link: &mut Link, desk: &Desk, pace: Pace, board: Option<&Clipboard>, carrier: Option<&dyn Carrier>, over: impl Fn() -> bool, took: impl Fn(Duration)) -> Result<()> {
     link.patience(pace.silence)?;
     let items = desk.items.lock().unwrap();
     while items.try_recv().is_ok() {}
@@ -130,7 +132,7 @@ pub fn drive(link: &mut Link, desk: &Desk, pace: Pace, board: Option<&Clipboard>
         });
         let began = Instant::now();
         let (mut inbox, mut heard, mut asked, mut moved) = (Inbox::default(), began, None::<Instant>, began);
-        let mut clips = board.map(|board| Exchange::new(board, pace.clip, pace.window));
+        let mut clips = board.map(|board| Exchange::new(board, carrier, pace.clip, pace.window));
         let mut turn = began;
         loop {
             stalled(&mut turn, Duration::from_secs(1));
@@ -166,7 +168,7 @@ pub fn drive(link: &mut Link, desk: &Desk, pace: Pace, board: Option<&Clipboard>
                         match event {
                             Event::Pong(time) => took(began.elapsed().saturating_sub(Duration::from_millis(time as u64))),
                             Event::Size { width, height } => desk.set_size(width, height),
-                            Event::Clip { .. } | Event::Piece(_) | Event::Got(_) => match &mut clips {
+                            Event::Clip { .. } | Event::Piece(_) | Event::Got(_) | Event::Files(_) => match &mut clips {
                                 Some(clips) => clips.take(event, desk.sharing())?,
                                 None => return fail("protocol"),
                             },
@@ -201,14 +203,14 @@ pub fn drive(link: &mut Link, desk: &Desk, pace: Pace, board: Option<&Clipboard>
 
 /// Does what the other computer says, until the connection ends. `size` is the one of the desktop, and `here` gets whether
 /// the cursor of the other one is on this computer.
-/// `board` is None when the other one does not know about clipboards.
-pub fn obey(link: &mut Link, hands: &mut dyn Hands, pace: Pace, board: Option<&Clipboard>, size: impl Fn() -> (u16, u16), here: impl Fn(bool)) -> Result<()> {
+/// `board` is None when the other one does not know about clipboards, and `carrier` when files cannot go.
+pub fn obey(link: &mut Link, hands: &mut dyn Hands, pace: Pace, board: Option<&Clipboard>, carrier: Option<&dyn Carrier>, size: impl Fn() -> (u16, u16), here: impl Fn(bool)) -> Result<()> {
     let mut last = size();
-    send_message(link, "ready", json!({ "width": last.0, "height": last.1, "clipboard": if board.is_some() { CLIPBOARD } else { 0 } }))?;
+    send_message(link, "ready", json!({ "width": last.0, "height": last.1, "clipboard": if board.is_some() { CLIPBOARD } else { 0 }, "files": carrier.is_some() }))?;
     link.patience(STEP)?;
     let mut work = || -> Result<()> {
         let (mut inbox, mut heard, mut looked) = (Inbox::default(), Instant::now(), Instant::now());
-        let mut clips = board.map(|board| Exchange::new(board, pace.clip, pace.window));
+        let mut clips = board.map(|board| Exchange::new(board, carrier, pace.clip, pace.window));
         let (mut turn, mut patience, mut used) = (Instant::now(), STEP, false);
         loop {
             stalled(&mut turn, Duration::from_secs(1));
@@ -222,7 +224,7 @@ pub fn obey(link: &mut Link, hands: &mut dyn Hands, pace: Pace, board: Option<&C
                 heard = Instant::now();
                 match event {
                     Event::Ping(time) => Event::Pong(time).write(&mut answer),
-                    Event::Pong(_) | Event::Size { .. } => return fail("protocol"),
+                    Event::Pong(_) | Event::Size { .. } | Event::Files(_) => return fail("protocol"),
                     Event::Enter => {
                         used = true;
                         here(true);

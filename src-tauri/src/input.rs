@@ -25,6 +25,8 @@ pub enum Event {
     Piece([u8; 4]),
     /// How much of it has arrived: more is sent only when what is on its way is little.
     Got(u32),
+    /// Files were copied, and wait on the computer that obeys for the other one to ask for them with this number.
+    Files(u32),
 }
 
 /// The largest thing of a clipboard that travels.
@@ -50,6 +52,7 @@ impl Event {
             Event::Clip { image, size } => put(10, &((image as u32) << 24 | size).to_be_bytes()),
             Event::Piece(data) => put(11, &data),
             Event::Got(size) => put(12, &size.to_be_bytes()),
+            Event::Files(offer) => put(13, &offer.to_be_bytes()),
         }
     }
 }
@@ -75,6 +78,7 @@ pub fn take(data: &mut Vec<u8>) -> Result<Vec<Event>> {
             10 if item[1] < 2 => Event::Clip { image: item[1] == 1, size: time & 0xff_ffff },
             11 => Event::Piece([item[1], item[2], item[3], item[4]]),
             12 => Event::Got(time),
+            13 => Event::Files(time),
             _ => return fail("protocol"),
         })
     }).collect();

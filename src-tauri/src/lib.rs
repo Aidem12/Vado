@@ -4,6 +4,7 @@ pub mod border;
 #[cfg(windows)]
 pub mod capture;
 pub mod clipboard;
+pub mod files;
 #[cfg(target_os = "linux")]
 pub mod hands;
 pub mod identity;

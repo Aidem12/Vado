@@ -127,12 +127,28 @@ fn show(app: &AppHandle) {
     }
 }
 
+/// Files that take long to come: whoever waits for them may not have the window open.
+fn tell(app: &AppHandle, what: &str, count: usize, size: u64) {
+    use tauri_plugin_notification::NotificationExt;
+    let spanish = system::in_spanish();
+    let one = |spanish_text: &str, text: &str| (if spanish { spanish_text } else { text }).to_string();
+    let (title, body) = match what {
+        "coming" => (one("Recibiendo archivos", "Receiving files"), format!("{count} · {} MB", size.div_ceil(1_000_000))),
+        "ready" => (one("Archivos listos", "Files ready"), one("Ya puedes pegarlos.", "You can paste them now.")),
+        "files_too_large" => (one("Es demasiado para pasarlo", "Too much to go over"), one("Hasta 2 GB y 10 000 archivos.", "Up to 2 GB and 10,000 files.")),
+        _ => (one("No se pudieron pasar los archivos", "The files could not go over"), one("Cópialos de nuevo.", "Copy them again.")),
+    };
+    if let Err(error) = app.notification().builder().title(title).body(body).show() {
+        log(format_args!("notification: {error}"));
+    }
+}
+
 /// While testing, VADO_TEST says another folder and only this computer is used.
 fn settings(app: &AppHandle) -> tauri::Result<Settings> {
     #[allow(unused_mut)]
     let mut settings = Settings {
         name: system::computer_name().unwrap_or_else(|| "PC".into()), kind: start::kind(), role: if cfg!(windows) { Role::Drives } else { Role::Obeys },
-        folder: app.path().app_local_data_dir()?.join("vado"), port: network::PORT, host: None, bluetooth: true, hands: Box::new(start::hands), size: Box::new({ let app = app.clone(); move || desktop(&app) }), board: Box::new(vado::clipboard::Own::open),
+        folder: app.path().app_local_data_dir()?.join("vado"), port: network::PORT, host: None, bluetooth: true, hands: Box::new(start::hands), size: Box::new({ let app = app.clone(); move || desktop(&app) }), board: Box::new(vado::clipboard::Own::open), tell: Box::new({ let app = app.clone(); move |what, count, size| tell(&app, what, count, size) }),
     };
     #[cfg(debug_assertions)]
     if let Some(folder) = std::env::var_os("VADO_TEST").map(PathBuf::from) {
@@ -160,6 +176,7 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .invoke_handler(tauri::generate_handler![
             state, start_linking, search, pick, pair_with, answer_linking, stop_linking, prepare, choose, forget, place, edge, share, speed, pause, allow, autostart

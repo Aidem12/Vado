@@ -71,6 +71,10 @@ input[type=text] { width: 100%; font: inherit; color: #fff; background: var(--ra
 .pills { gap: 6px; margin-top: 10px; }
 input[type=range] { width: 100%; margin: 10px 0 2px; accent-color: var(--accent); }
 
+progress { display: block; width: 100%; height: 6px; margin: 10px 0 2px; border: 0; border-radius: 3px; overflow: hidden; appearance: none; background: var(--raised); }
+progress::-webkit-progress-bar { background: var(--raised); }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+
 .desk { display: grid; grid-template: 56px 84px 56px / 1fr 132px 1fr; gap: 8px; margin-top: 12px; }
 .screen { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding: 4px 6px; border-radius: 12px; font-size: 12px; text-align: center; border: 2px dashed rgba(235, 235, 245, .18); transition: border-color .15s, background .15s; }
 .screen .cut { max-width: 100%; }

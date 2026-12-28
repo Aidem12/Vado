@@ -2,6 +2,7 @@
 use crate::bluetooth::Bluetooth;
 use crate::clipboard::{Board, Clipboard};
 use crate::border::{Desk, Edge, Side};
+use crate::files::{Carrier, Moving, Porter, Tell};
 use crate::identity::{fingerprint, write_whole, Identity, Peer, Peers};
 use crate::linking::Linking;
 use crate::network;
@@ -44,6 +45,8 @@ pub struct Settings {
     pub hands: MakeHands,
     pub size: Box<dyn Fn() -> (u16, u16) + Send + Sync>,
     pub board: MakeBoard,
+    /// Tells the person about files that take long: "coming", "ready", "failed", or why they cannot go.
+    pub tell: Tell,
 }
 
 /// The connection that is open.
@@ -79,7 +82,8 @@ pub struct Service {
     /// What `size` said the last time. It asks the window system, and the connection must never wait for that.
     known: Mutex<(u16, u16)>,
     connections: AtomicUsize,
-    board: Clipboard,
+    pub(crate) board: Clipboard,
+    pub(crate) moving: Moving,
 }
 
 /// Counts a connection until it ends.
@@ -131,6 +135,7 @@ impl Service {
             peers: Peers::load(settings.folder.join("peers.json")), me, role: settings.role, desk: Arc::new(desk), bluetooth: Bluetooth::new(settings.bluetooth), linking: Linking::default(),
             port: settings.port, everybody: settings.host.is_none(), host: settings.host.unwrap_or("0.0.0.0"), options_path, wifi_error: Mutex::default(), session: Mutex::default(), trouble: Mutex::default(),
             turn: Mutex::default(), hands: settings.hands, size: settings.size, known: Mutex::new((0, 0)), connections: AtomicUsize::default(), board: Clipboard::new(settings.board),
+            moving: Moving::new(settings.folder.join("files"), settings.tell),
         }))
     }
 
@@ -210,7 +215,12 @@ impl Service {
             if let Some(address) = bluetooth {
                 self.peers.bluetooth_at(&peer, address);
             }
-            return self.obey(link, &peer, if bluetooth.is_some() { "bluetooth" } else { "wifi" });
+            let request = read_message(&mut link, &["drive", "files", "want"])?;
+            if request["type"] == "drive" {
+                return self.obey(link, request, &peer, if bluetooth.is_some() { "bluetooth" } else { "wifi" });
+            }
+            // Files only go while it drives this one.
+            return if self.session.lock().unwrap().as_ref().is_some_and(|session| session.peer == peer) { self.answer_files(link, request) } else { Ok(()) };
         }
         if self.linking.open() {
             return self.answer_link(link, address, bluetooth);
@@ -221,8 +231,7 @@ impl Service {
         Ok(())
     }
 
-    fn obey(&self, mut link: Link, peer: &str, way: &'static str) -> Result<()> {
-        let request = read_message(&mut link, &["drive"])?;
+    fn obey(self: &Arc<Self>, mut link: Link, request: Value, peer: &str, way: &'static str) -> Result<()> {
         let refuse = |mut link: Link, reason: &str| {
             send_message(&mut link, "reject", json!({ "reason": reason }))?;
             link.finish();
@@ -254,7 +263,9 @@ impl Service {
             }
         };
         self.opened(peer, way, link.socket());
-        let result = session::obey(&mut link, &mut *hands, pace_of(way), (request["clipboard"] == json!(session::CLIPBOARD)).then_some(&self.board), || *self.known.lock().unwrap(), |here| self.change(|session| session.here = here));
+        let porter = Porter { service: self.clone(), peer: peer.into() };
+        let carrier = (way == "wifi" && request["files"] == json!(true)).then_some(&porter as &dyn Carrier);
+        let result = session::obey(&mut link, &mut *hands, pace_of(way), (request["clipboard"] == json!(session::CLIPBOARD)).then_some(&self.board), carrier, || *self.known.lock().unwrap(), |here| self.change(|session| session.here = here));
         self.closed(&result);
         result
     }
@@ -311,7 +322,8 @@ impl Service {
 
     fn drive_once(self: &Arc<Self>, peer: &Peer, called: &mut Option<Instant>) -> Result<()> {
         let (mut link, way) = self.reach(peer, called)?;
-        let clipboard = session::begin(&mut link, &self.desk)?;
+        let (clipboard, files) = session::begin(&mut link, &self.desk, way == "wifi")?;
+        let porter = Porter { service: self.clone(), peer: peer.id.clone() };
         let better = Arc::new(AtomicBool::new(false));
         let tried = Mutex::new(Instant::now());
         let trying = Arc::new(AtomicBool::new(false));
@@ -337,7 +349,7 @@ impl Service {
             false
         };
         self.opened(&peer.id, way, link.socket());
-        let result = session::drive(&mut link, &self.desk, pace_of(way), clipboard.then_some(&self.board), over, |took| self.change(|session| session.took = Some(took)));
+        let result = session::drive(&mut link, &self.desk, pace_of(way), clipboard.then_some(&self.board), files.then_some(&porter as &dyn Carrier), over, |took| self.change(|session| session.took = Some(took)));
         self.closed(&result);
         result
     }
@@ -374,7 +386,7 @@ impl Service {
         json!({
             "role": if self.role == Role::Drives { "drives" } else { "obeys" }, "name": self.me.name, "address": if self.everybody { network::own_address() } else { Some(self.host.into()) },
             "wifi_error": *self.wifi_error.lock().unwrap(), "bluetooth": self.bluetooth.state(), "peers": peers, "session": session, "trouble": *self.trouble.lock().unwrap(),
-            "side": self.desk.side().name(), "edge": self.desk.edge().name(), "clipboard": self.desk.sharing(), "speed": self.desk.speed(), "paused": self.desk.paused(), "linking": self.linking.state(),
+            "side": self.desk.side().name(), "edge": self.desk.edge().name(), "clipboard": self.desk.sharing(), "speed": self.desk.speed(), "paused": self.desk.paused(), "linking": self.linking.state(), "files": self.moving.state(),
         })
     }
 
@@ -398,6 +410,9 @@ impl Service {
 
     pub fn share(&self, on: bool) -> Result<()> {
         self.desk.share(on);
+        if !on {
+            self.moving.stop(false);
+        }
         self.save()
     }
 
@@ -418,6 +433,7 @@ impl Service {
         self.peers.remove(id);
         if let Some(session) = self.session.lock().unwrap().as_ref().filter(|session| session.peer == id) {
             crate::system::cut(&session.sock);
+            self.moving.stop(false);
         }
     }
 }

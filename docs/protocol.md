@@ -44,6 +44,7 @@ From then on there are no more messages, only events of five bytes: a tag and fo
 | 10 | Clip: what is on a clipboard comes next | 0 for text or 1 for an image, and three bytes with the size |
 | 11 | Piece of it | four bytes; the last one can have some more than what is missing |
 | 12 | Got: how much of the clipboard that is coming has arrived | the size |
+| 13 | Files: some were copied on the one that obeys | the number to ask for them |
 
 Movements say places, not distances, so the one that drives always knows where the cursor is and when it reaches the edge to come back. Movements that wait together are joined into the last one: at least 3 ms apart over WiFi and 10 ms over Bluetooth. Keys never are.
 
@@ -56,6 +57,21 @@ There is a ping every 500 ms. While the cursor is on the other computer, after 2
 What was copied goes with the cursor. The one that drives sends its clipboard after `Enter`, and asks for the other one with `Fetch` after `Leave`; both only when it is not what they already have in common. Text is UTF-8 with the line ends of Linux, and images are PNG with 8 bits and alpha. At most 16 MiB, or 512 KB over Bluetooth, a little at a time between the movements. The one that receives says with `Got` how much has arrived, and no more than 64 KiB (4 KiB over Bluetooth) are on their way without that: in a slow network, the mouse and the pings would wait behind them.
 
 `drive` and `ready` say `"clipboard": 2` when they know about this. With anything else (0.1.1 said `true`, and had no `Got`) these events are not used, so that older versions still work.
+
+### Files
+
+Files go over the network but never over Bluetooth, and by a connection of their own, so that the mouse does not wait behind them. `drive` and `ready` say `"files": true` when they can. The one that drives always starts that connection, with the same certificates, and only while it drives the other one:
+
+- For its own files, it sends `files` right away.
+- For the ones of the other computer, it got the event `Files` with a number. It sends `want` with that `offer`, and the other one answers `files`, or `reject` when something else was copied since.
+
+From then on it is the same in both directions. `files` says the `count` and the `size` of all of them; at most 10 000 and 2 GiB. The one that receives answers `go`, or `reject` with a `reason`. Then come `folder` and `file` messages, folders before what they have inside, with their `path` as a list of names, `size` and `time` (milliseconds since 1970). After each `file` come its bytes. `end` is the last one, and `done` is the answer once they are on the clipboard.
+
+Each file or folder counts as 256 bytes plus its size. For each 32 KiB that arrive, the one that receives sends one byte back, and no more than 128 KiB are on their way without it.
+
+Names are changed when the system that receives does not allow them, and nothing can be written outside of the new folder made for each copy. Links inside of folders are left out. The one that receives keeps the last two copies, for a day at most after Vado starts again.
+
+When something else is copied meanwhile, the one that receives cuts the connection and takes the new thing.
 
 ## Bluetooth
 

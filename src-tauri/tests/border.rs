@@ -151,7 +151,7 @@ fn a_lost_connection_gives_everything_back() {
 
 #[test]
 fn events_survive_the_trip() {
-    let all = [Event::Move { x: 1, y: 65535 }, Event::Wheel { x: -120, y: 240 }, Event::Key { code: 0x110, down: true }, Event::Key { code: 30, down: false }, Event::Enter, Event::Leave, Event::Ping(123456789), Event::Pong(7), Event::Size { width: 1280, height: 800 }, Event::Fetch, Event::Clip { image: true, size: 0xff_fffe }, Event::Clip { image: false, size: 5 }, Event::Piece([1, 2, 3, 255]), Event::Got(70000)];
+    let all = [Event::Move { x: 1, y: 65535 }, Event::Wheel { x: -120, y: 240 }, Event::Key { code: 0x110, down: true }, Event::Key { code: 30, down: false }, Event::Enter, Event::Leave, Event::Ping(123456789), Event::Pong(7), Event::Size { width: 1280, height: 800 }, Event::Fetch, Event::Clip { image: true, size: 0xff_fffe }, Event::Clip { image: false, size: 5 }, Event::Piece([1, 2, 3, 255]), Event::Got(70000), Event::Files(9)];
     let mut data = vec![];
     all.iter().for_each(|event| event.write(&mut data));
     // In two pieces that cut one of them.

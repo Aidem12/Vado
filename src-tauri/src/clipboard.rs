@@ -1,10 +1,13 @@
 //! What is copied on a computer goes with the cursor to the other one. Nothing looks at the clipboard meanwhile: only when
 //! the cursor changes computer. See "Clipboard" in docs/protocol.md.
+use crate::files::{gather, Bundle, Carrier};
 use crate::input::{Event, CLIP_MAX};
 use crate::service::{log, MakeBoard};
 use crate::wire::{fail, sha256, Result};
+use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
+use std::time::Duration;
 
 /// A text, with the line ends of Linux, or an image as PNG.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,12 +21,22 @@ pub trait Board {
     /// None when there is nothing that can travel, or it is known that it is the same as the last time.
     fn get(&mut self) -> Option<Clip>;
     fn set(&mut self, clip: &Clip) -> std::result::Result<(), String>;
+    /// The files that were copied. It is asked before `get`, because their names can also be there as text.
+    fn files(&mut self) -> Option<Vec<PathBuf>> {
+        None
+    }
+    fn set_files(&mut self, _: &[PathBuf]) -> std::result::Result<(), String> {
+        Err("files are not possible".into())
+    }
 }
 
+enum Found { Clip(Clip), Files(Bundle), No(&'static str) }
+
 enum Job {
-    /// Answers only when there is something new, and not larger than this.
-    Get(usize, Sender<Clip>),
+    /// Answers only when there is something new, and not larger than this. Whether files can go too.
+    Get(usize, bool, Sender<Found>),
     Set(Clip),
+    SetFiles(Vec<PathBuf>, Sender<std::result::Result<(), String>>),
     /// The last one that was given did not arrive.
     Lost,
 }
@@ -43,20 +56,42 @@ impl Clipboard {
             let mut last = None;
             for job in all {
                 match job {
-                    Job::Get(most, to) => {
+                    Job::Get(most, files, to) => {
+                        if let Some(paths) = board.files().filter(|paths| !paths.is_empty()) {
+                            if !files {
+                                log("files only go over the network, and with the same version on both computers");
+                                continue;
+                            }
+                            let (mark, found) = match gather(&paths) {
+                                Ok(bundle) => (bundle.mark, Found::Files(bundle)),
+                                Err(error) => (sha256(&[format!("{paths:?}").as_bytes()]), Found::No(if error.code() == "files_too_large" { "files_too_large" } else { "files_unreadable" })),
+                            };
+                            if Some(mark) != last {
+                                last = Some(mark);
+                                let _ = to.send(found);
+                            }
+                            continue;
+                        }
                         let Some(clip) = board.get().filter(|clip| !clip.data.is_empty()) else { continue };
                         let mark = Some(sha256(&[&[clip.image as u8], &clip.data]));
                         if clip.data.len() > most.min(CLIP_MAX) {
                             log(format_args!("what was copied is too large: {} KB", clip.data.len() / 1024));
                         } else if mark != last {
                             last = mark;
-                            let _ = to.send(clip);
+                            let _ = to.send(Found::Clip(clip));
                         }
                     }
                     Job::Set(clip) => match board.set(&clip) {
                         Ok(()) => last = Some(sha256(&[&[clip.image as u8], &clip.data])),
                         Err(error) => log(format_args!("the clipboard: {error}")),
                     },
+                    Job::SetFiles(paths, to) => {
+                        let result = board.set_files(&paths);
+                        if result.is_ok() {
+                            last = gather(&paths).ok().map(|bundle| bundle.mark);
+                        }
+                        let _ = to.send(result);
+                    }
                     Job::Lost => last = None,
                 }
             }
@@ -67,15 +102,32 @@ impl Clipboard {
     fn does(&self, job: Job) {
         let _ = self.0.send(job);
     }
+
+    pub fn lost(&self) {
+        self.does(Job::Lost);
+    }
+
+    /// Files that came from the other computer.
+    pub fn put_files(&self, paths: Vec<PathBuf>) -> Result<()> {
+        let (to, done) = channel();
+        self.does(Job::SetFiles(paths, to));
+        match done.recv_timeout(Duration::from_secs(10)) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(std::io::Error::other(error).into()),
+            Err(_) => Err(std::io::Error::other("the clipboard does not answer").into()),
+        }
+    }
 }
 
 /// The clipboards of a session: what goes out, a little each time so that the mouse never waits, and what comes in.
 pub struct Exchange<'a> {
     board: &'a Clipboard,
+    /// None when files cannot go.
+    carrier: Option<&'a dyn Carrier>,
     most: usize,
     /// The most that can be on its way: with more, the mouse and the pings would wait behind it in a slow network.
     window: usize,
-    given: (Sender<Clip>, Receiver<Clip>),
+    given: (Sender<Found>, Receiver<Found>),
     out: Option<Out>,
     coming: Option<(bool, usize, Vec<u8>)>,
     /// How much of what is coming the other one knows that arrived, and whether it has to know more.
@@ -86,13 +138,16 @@ pub struct Exchange<'a> {
 struct Out { data: Vec<u8>, sent: usize, got: usize }
 
 impl<'a> Exchange<'a> {
-    pub fn new(board: &'a Clipboard, most: usize, window: usize) -> Exchange<'a> {
-        Exchange { board, most, window, given: channel(), out: None, coming: None, told: 0, tell: None }
+    pub fn new(board: &'a Clipboard, carrier: Option<&'a dyn Carrier>, most: usize, window: usize) -> Exchange<'a> {
+        Exchange { board, carrier, most, window, given: channel(), out: None, coming: None, told: 0, tell: None }
     }
 
     /// Looks whether there is something to send.
     pub fn look(&self) {
-        self.board.does(Job::Get(self.most, self.given.0.clone()));
+        if self.carrier.is_some_and(|carrier| carrier.waits()) {
+            self.board.lost();
+        }
+        self.board.does(Job::Get(self.most, self.carrier.is_some(), self.given.0.clone()));
     }
 
     /// Whether there is something that can go out now.
@@ -105,7 +160,24 @@ impl<'a> Exchange<'a> {
         if let Some(size) = self.tell.take() {
             Event::Got(size).write(to);
         }
-        while let Ok(clip) = self.given.1.try_recv() {
+        while let Ok(found) = self.given.1.try_recv() {
+            let clip = match (found, self.carrier) {
+                (Found::Clip(clip), carrier) => {
+                    carrier.inspect(|carrier| carrier.stop(true));
+                    clip
+                }
+                (Found::Files(bundle), Some(carrier)) => {
+                    if let Some(offer) = carrier.carry(bundle) {
+                        Event::Files(offer).write(to);
+                    }
+                    continue;
+                }
+                (Found::No(reason), Some(carrier)) => {
+                    carrier.refuse(reason);
+                    continue;
+                }
+                _ => continue,
+            };
             Event::Clip { image: clip.image, size: clip.data.len() as u32 }.write(to);
             self.out = Some(Out { data: clip.data, sent: 0, got: 0 });
         }
@@ -132,7 +204,17 @@ impl<'a> Exchange<'a> {
     /// Something of the other clipboard. `wanted` is false when the person does not share it: then it is lost.
     pub fn take(&mut self, event: Event, wanted: bool) -> Result<()> {
         match event {
-            Event::Clip { image, size } if size > 0 => (self.coming, self.told) = (Some((image, size as usize, vec![])), 0),
+            Event::Clip { image, size } if size > 0 => {
+                (self.coming, self.told) = (Some((image, size as usize, vec![])), 0);
+                if let Some(carrier) = self.carrier.filter(|_| wanted) {
+                    carrier.stop(false);
+                }
+            }
+            Event::Files(offer) => match self.carrier {
+                Some(carrier) if wanted => carrier.fetch(offer),
+                Some(_) => {}
+                None => return fail("protocol"),
+            },
             // What was going out before can still be answered.
             Event::Got(size) => if let Some(out) = self.out.as_mut().filter(|out| (out.got..=out.sent).contains(&(size as usize))) {
                 out.got = size as usize;
@@ -223,6 +305,37 @@ impl Board for Own {
         }
         let image = self.board.get_image().ok().filter(|image| image.width * image.height <= PIXELS)?;
         Some(Clip { image: true, data: to_png(image.width, image.height, &image.bytes)? })
+    }
+
+    fn files(&mut self) -> Option<Vec<PathBuf>> {
+        #[cfg(windows)]
+        let now = crate::system::clipboard_changes();
+        #[cfg(windows)]
+        if now == self.seen || crate::system::clipboard_is_secret() {
+            return None;
+        }
+        let paths = self.board.get().file_list().ok().filter(|paths| !paths.is_empty())?;
+        // A screenshot can be there as an image and as a file: then the image is what can be pasted anywhere.
+        if self.board.get_image().is_ok() {
+            return None;
+        }
+        #[cfg(windows)]
+        {
+            self.seen = now;
+        }
+        Some(paths)
+    }
+
+    fn set_files(&mut self, paths: &[PathBuf]) -> std::result::Result<(), String> {
+        // On Windows it would leave what there was before, next to the files.
+        #[cfg(windows)]
+        let _ = self.board.clear();
+        let result = self.board.set().file_list(paths);
+        #[cfg(windows)]
+        {
+            self.seen = crate::system::clipboard_changes();
+        }
+        result.map_err(|error| error.to_string())
     }
 
     fn set(&mut self, clip: &Clip) -> std::result::Result<(), String> {

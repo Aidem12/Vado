@@ -31,7 +31,7 @@ fn links_and_drives() {
     let _ = std::fs::remove_dir_all(&folder);
     let pc = Service::new(Settings {
         name: "Test PC".into(), kind: "windows", role: Role::Drives, folder, port: PORT, host: Some("127.0.0.1"), bluetooth: false,
-        hands: Box::new(|| Err(std::io::ErrorKind::Unsupported.into())), size: Box::new(|| (0, 0)), board: Box::new(|| Ok(Box::new(board))),
+        hands: Box::new(|| Err(std::io::ErrorKind::Unsupported.into())), size: Box::new(|| (0, 0)), board: Box::new(|| Ok(Box::new(board))), tell: Box::new(|_, _, _| ()),
     }).unwrap();
     pc.start();
     let until = |what: &str, done: &dyn Fn() -> bool| {
@@ -78,7 +78,7 @@ fn stays_connected() {
     let board = Pretended(paper.clone());
     let pc = Service::new(Settings {
         name: "Test PC".into(), kind: "windows", role: Role::Drives, folder: std::env::temp_dir().join("vado-test-there"), port: PORT, host: Some("127.0.0.1"), bluetooth: false,
-        hands: Box::new(|| Err(std::io::ErrorKind::Unsupported.into())), size: Box::new(|| (0, 0)), board: Box::new(|| Ok(Box::new(board))),
+        hands: Box::new(|| Err(std::io::ErrorKind::Unsupported.into())), size: Box::new(|| (0, 0)), board: Box::new(|| Ok(Box::new(board))), tell: Box::new(|_, _, _| ()),
     }).unwrap();
     pc.start();
     let (began, mut cuts, mut was, mut slow, mut turn) = (Instant::now(), 0, false, 0.0f64, 0);
@@ -110,3 +110,59 @@ fn stays_connected() {
     println!("{turn} times, {cuts} cuts, the slowest answer {slow} ms");
     assert!(was && cuts == 0);
 }
+
+/// With the one that `links_and_drives` linked: sends a file of 300 MB there, and it takes back whatever was copied there.
+#[test]
+#[ignore]
+fn carries_files() {
+    struct Files(Arc<Mutex<Option<Vec<std::path::PathBuf>>>>);
+    impl Board for Files {
+        fn get(&mut self) -> Option<Clip> {
+            None
+        }
+        fn set(&mut self, _: &Clip) -> Result<(), String> {
+            Ok(())
+        }
+        fn files(&mut self) -> Option<Vec<std::path::PathBuf>> {
+            self.0.lock().unwrap().clone()
+        }
+        fn set_files(&mut self, paths: &[std::path::PathBuf]) -> Result<(), String> {
+            *self.0.lock().unwrap() = Some(paths.to_vec());
+            Ok(())
+        }
+    }
+    let file = std::env::temp_dir().join("vado grande ñ.bin");
+    std::fs::write(&file, (0..300u32 << 20).map(|at| (at / 5 * 3) as u8).collect::<Vec<_>>()).unwrap();
+    let paper = Arc::new(Mutex::new(Some(vec![file.clone()])));
+    let board = Files(paper.clone());
+    let pc = Service::new(Settings {
+        name: "Test PC".into(), kind: "windows", role: Role::Drives, folder: std::env::temp_dir().join("vado-test-there"), port: PORT, host: Some("127.0.0.1"), bluetooth: false,
+        hands: Box::new(|| Err(std::io::ErrorKind::Unsupported.into())), size: Box::new(|| (0, 0)), board: Box::new(|| Ok(Box::new(board))), tell: Box::new(|what, _, _| println!("told: {what}")),
+    }).unwrap();
+    pc.start();
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !done() {
+            assert!(Instant::now() < end, "{what}: {}", pc.state());
+            sleep(Duration::from_millis(10));
+        }
+    };
+    let say = |event| pc.desk.says.send(Item::Event(event)).unwrap();
+    until("the connection", &|| pc.desk.ready());
+    say(Event::Enter);
+    until("the file", &|| {
+        say(Event::Move { x: 30000, y: 30000 });
+        let state = pc.state();
+        SLOW.fetch_max(state["session"]["took"].as_f64().unwrap_or(0.0) as u32, std::sync::atomic::Ordering::SeqCst);
+        state["files"]["stage"] == "sent"
+    });
+    println!("sent; meanwhile the slowest answer took {} ms", SLOW.load(std::sync::atomic::Ordering::SeqCst));
+    std::fs::remove_file(&file).unwrap();
+    sleep(Duration::from_secs(20));             // to paste it there, and to copy something else
+    say(Event::Leave);
+    until("something back", &|| paper.lock().unwrap().as_ref().is_some_and(|paths| paths[0] != file));
+    for path in paper.lock().unwrap().iter().flatten() {
+        println!("came: {:?} {:?}", path.file_name().unwrap(), std::fs::read_to_string(path));
+    }
+}
+static SLOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
