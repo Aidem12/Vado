@@ -22,6 +22,9 @@ export type State = {
   trouble: string | null; side: Side; edge: Edge; clipboard: boolean; speed: number; paused: boolean; able: boolean; linking: Linking | null; files: Files | null;
 };
 
+/** `offer`: what this file is for the Vado installed; `open`: there is one open now. Only on Linux. */
+export type Job = { uninstalls: boolean; offer: "new" | "update" | "changes" | "same" | "older"; version: string; installed: string | null; open: boolean };
+
 export const api = {
   state: () => invoke<State>("state"),
   startLinking: () => invoke<void>("start_linking"),
@@ -40,4 +43,11 @@ export const api = {
   pause: (on: boolean) => invoke<void>("pause", { on }),
   allow: () => invoke<void>("allow"),
   autostart: (on?: boolean) => invoke<boolean>("autostart", { on }),
+  // Of the installer: see src-tauri/src/start/installer.rs.
+  job: () => invoke<Job>("job_state"),
+  jobDone: () => invoke<number>("job_done"),
+  install: (trash: boolean) => invoke<void>("install", { trash }),
+  portable: () => invoke<void>("portable"),
+  uninstall: () => invoke<void>("uninstall"),
+  close: () => invoke<void>("close"),
 };

@@ -88,4 +88,8 @@ button.screen:hover { border-color: var(--accent); }
 .edges button { background: var(--raised); }
 .uses [aria-checked=true] { border-color: var(--accent); }
 .uses [aria-checked=true] svg { color: var(--accent); }
+.installer { justify-content: center; gap: 14px; }
+.head { display: grid; justify-items: center; gap: 8px; }
+.installer .pair { margin: 0; }
+
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

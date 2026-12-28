@@ -9,6 +9,8 @@ pub mod files;
 pub mod hands;
 pub mod identity;
 pub mod input;
+#[cfg(target_os = "linux")]
+pub mod install;
 pub mod keys;
 pub mod linking;
 pub mod network;

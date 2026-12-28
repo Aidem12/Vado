@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens the AppImage on a screen that nobody sees and takes a picture of it: open.sh FILE.AppImage PICTURE.png [wayland]
+# Opens Vado, not its installer, from the AppImage on a screen that nobody sees and takes a picture of it: open.sh FILE.AppImage PICTURE.png [wayland]
 # Needs dbus and Xvfb, xdotool and ImageMagick; or Weston for Wayland.
 set -euo pipefail
 app="$(realpath "$1")" picture="$(realpath -m "$2")"
@@ -18,7 +18,7 @@ screen=$!
 trap 'kill $screen' EXIT
 sleep 2
 APP="$app" PICTURE="$picture" dbus-run-session -- bash -ec '
-    "$APP" > "$HOME/said.txt" 2>&1 &
+    "$APP" --portable > "$HOME/said.txt" 2>&1 &
     app=$!
     sleep 14
     kill -0 $app || { cat "$HOME/said.txt"; exit 1; }
@@ -29,7 +29,7 @@ APP="$app" PICTURE="$picture" dbus-run-session -- bash -ec '
         import -window root "$PICTURE"
     fi
     # Opening it again only shows the window of the first one.
-    timeout 20 "$APP"
+    timeout 20 "$APP" --portable
     cat "$HOME/said.txt"
     kill $app
 '

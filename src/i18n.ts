@@ -26,6 +26,18 @@ const en = {
     not_paired: "Link the computer again.", no_address: "The other computer did not say its Bluetooth address. Link it again.", not_found: "It is no longer there.",
   } as Record<string, string>,
   unknown: "Something went wrong.",
+  installer: {
+    install: "Install", update: "Update", again: "Install again", back: "Install this version", version: (version: string) => `Version ${version}`, change: (from: string, to: string) => `From ${from} to ${to}`,
+    hint: {
+      new: "Vado will be in your applications menu. No password is needed.", update: "The new version takes the place of the one you have. The computers you linked and your settings stay.",
+      changes: "It is the same version with something new in it. The computers you linked and your settings stay.", same: "You already have exactly this one.", older: "The one you have is newer. If you go on, you go back to this one.",
+    },
+    pointer: "If you are here with your PC's mouse, it goes back to the PC for a few seconds.", trash: "Move this file to the trash", trashHint: "Once installed, it is not needed.",
+    installing: "Installing…", portable: "Open without installing", uninstall: "Uninstall", uninstallTitle: "Uninstall Vado?", uninstallBody: "The app is removed. The computers you linked and your settings are kept, in case you install it again.",
+    uninstalling: "Uninstalling…", uninstalled: "Vado was uninstalled", close: "Close",
+    errors: { still_open: "Vado is still open and did not close. Quit it from the tray and try again.", no_room: "There is not enough room on the disk.", not_opened: "It was installed, but it did not open. Open it from the applications menu.", not_in_trash: "It was installed and it is open, but this file could not be moved to the trash." } as Record<string, string>,
+    failed: (error: string) => `It could not be finished: ${error}`,
+  },
 };
 type Strings = typeof en;
 
@@ -54,6 +66,18 @@ const es: Strings = {
     not_paired: "Vincula el equipo de nuevo.", no_address: "El otro equipo no dijo su dirección Bluetooth. Vincúlalo de nuevo.", not_found: "Ya no está.",
   },
   unknown: "Algo salió mal.",
+  installer: {
+    install: "Instalar", update: "Actualizar", again: "Instalar de nuevo", back: "Instalar esta versión", version: version => `Versión ${version}`, change: (from, to) => `De la ${from} a la ${to}`,
+    hint: {
+      new: "Vado quedará en tu menú de aplicaciones. No hace falta contraseña.", update: "La versión nueva reemplaza a la que tienes. Los equipos vinculados y tus ajustes se quedan como están.",
+      changes: "Es la misma versión, con algo nuevo. Los equipos vinculados y tus ajustes se quedan como están.", same: "Ya tienes instalada exactamente esta.", older: "La que tienes es más nueva. Si sigues, volverás a esta.",
+    },
+    pointer: "Si estás aquí con el ratón de tu PC, volverá a la PC unos segundos.", trash: "Mover este archivo a la papelera", trashHint: "Después de instalar ya no hace falta.",
+    installing: "Instalando…", portable: "Abrir sin instalar", uninstall: "Desinstalar", uninstallTitle: "¿Desinstalar Vado?", uninstallBody: "Se quita la aplicación. Los equipos vinculados y tus ajustes se guardan, por si la instalas otra vez.",
+    uninstalling: "Desinstalando…", uninstalled: "Vado se desinstaló", close: "Cerrar",
+    errors: { still_open: "Vado sigue abierto y no se cerró. Ciérralo desde la bandeja e inténtalo de nuevo.", no_room: "No hay espacio suficiente en el disco.", not_opened: "Se instaló, pero no se abrió. Ábrelo desde el menú de aplicaciones.", not_in_trash: "Se instaló y ya está abierto, pero este archivo no se pudo mover a la papelera." },
+    failed: error => `No se pudo terminar: ${error}`,
+  },
 };
 
 // The app says it (main.rs), so that the window and the tray always agree.

@@ -1,11 +1,11 @@
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, type Edge, type Files, type Linking, type Peer, type Side, type State, type Use } from "./api";
+import { Go } from "./go";
 import { errorText, t } from "./i18n";
 import { Icon, kindIcon, type IconName } from "./icons";
-
-const Go = ({ icon, text, main, act, off }: { icon?: IconName; text: string; main?: boolean; act: () => void; off?: boolean }) =>
-  <button className={`go ${main ? "" : "no"}`} disabled={off} onClick={act}>{icon && <Icon name={icon} />}{text}</button>;
+import { Installer } from "./installer";
+import { Switch } from "./switch";
 
 function Status({ state, peer }: { state: State; peer: Peer }) {
   const session = state.session?.peer === peer.id ? state.session : null;
@@ -56,11 +56,6 @@ function Speed({ speed }: { speed: number }) {
   return <label className="card"><span className="row"><span className="grow">{t.speed}</span><span className="sub">{value}%</span></span>
     <input type="range" min={50} max={250} step={10} value={value} onInput={event => change(Number(event.currentTarget.value))} /></label>;
 }
-
-const Switch = ({ text, hint, on, change }: { text: string; hint: string; on: boolean | null; change: (on: boolean) => void }) => <label className="card row switch">
-  <span className="grow">{text}<span className="sub">{hint}</span></span>
-  <input type="checkbox" checked={on ?? false} disabled={on === null} onChange={event => change(event.currentTarget.checked)} /><i />
-</label>;
 
 function Autostart() {
   const [on, setOn] = useState<boolean | null>(null);
@@ -171,4 +166,4 @@ function App() {
 }
 
 addEventListener("contextmenu", event => { if (!(event.target instanceof HTMLInputElement)) event.preventDefault(); });
-render(<App />, document.getElementById("app")!);
+render((window as { vadoInstaller?: boolean }).vadoInstaller ? <Installer /> : <App />, document.getElementById("app")!);

@@ -10,13 +10,26 @@ Text, images and files that you copy on one computer can be pasted on the other 
 
 ## Use
 
-1. Install Vado on Windows, and run the AppImage on Linux.
+1. Install Vado on both: see below.
 2. Choose **Link a computer** on both, pick the Linux one on the PC, and check that the number is the same.
 3. Say on which side of your PC the other screen is. Keep pushing against the edge for a moment to go over; how much can be changed. **Ctrl + Alt + J** also goes there and back.
 
 Letters follow the keyboard layout chosen on Linux, so use the one that your keyboard has.
 
 Linux has to allow virtual devices (`/dev/uinput`). SteamOS already does for Steam's controllers; elsewhere, Vado shows a button that adds a udev rule, once.
+
+## Install
+
+Download both files from the [releases](../../releases).
+
+- **Windows:** run `Vado_X.Y.Z_x64-setup.exe`. It is not signed, so Windows may warn about it: *More info → Run anyway*.
+- **Linux or Steam Deck in desktop mode** (64 bits, x86): allow running `Vado_X.Y.Z_Linux-Installer.AppImage` (Properties → Permissions, or `chmod +x`) and open it. It puts Vado in the applications menu, only for your user and with no password, in `~/.local/opt/vado`. With a firewall, open port 47331, TCP and UDP.
+
+To update, open the installer of the new version: it closes the Vado that is open, takes its place and opens the new one. The computers you linked and the settings stay. The file that was downloaded is not needed any more, and the installer can move it to the trash.
+
+To uninstall on Linux, right-click Vado in the applications menu. What was linked and the settings are kept in `~/.local/share/io.github.aidem12.vado`; delete that folder too to leave nothing. If Linux had to allow virtual devices, that rule is `/etc/udev/rules.d/60-vado.rules`.
+
+**Open without installing**, in the same window, uses Vado from the file.
 
 ## Good to know
 
@@ -48,6 +61,7 @@ Tests: `cargo test` in `src-tauri`. The ones that use the real mouse of Windows 
 | `src-tauri/src/session.rs`, `clipboard.rs`, `files.rs` | What travels while both are connected |
 | `src-tauri/src/network.rs`, `bluetooth.rs`, `tls.rs` | How they find each other and connect |
 | `src-tauri/src/linking.rs`, `pairing.rs`, `identity.rs` | Linking with six digits |
+| `src-tauri/src/install.rs`, `start/installer.rs` | The installer of Linux: its work, and its window with `src/installer.tsx` |
 | `docs/protocol.md` | The protocol |
 
 ## License

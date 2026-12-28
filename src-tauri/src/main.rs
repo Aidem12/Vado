@@ -14,6 +14,9 @@ use vado::{network, system};
 #[cfg_attr(windows, path = "start/windows.rs")]
 #[cfg_attr(target_os = "linux", path = "start/linux.rs")]
 mod start;
+#[cfg(target_os = "linux")]
+#[path = "start/installer.rs"]
+mod installer;
 
 type Vado<'a> = State<'a, Arc<Service>>;
 type Answer<T> = Result<T, String>;
@@ -174,6 +177,11 @@ fn main() {
     if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    if let Some(job) = installer::job() {
+        return installer::run(job, context);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_notification::init())
@@ -203,13 +211,18 @@ fn main() {
                 })
                 .on_tray_icon_event(|tray, event| if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event { show(tray.app_handle()) })
                 .build(app)?;
+            // What starts with the computer may still be the file that was used before installing it.
+            #[cfg(target_os = "linux")]
+            if installer::installed() && start::with_the_system(&handle, None) {
+                start::with_the_system(&handle, Some(true));
+            }
             if !std::env::args().any(|arg| arg == "--hidden") {
                 show(&handle);
             }
             Ok(())
         })
         .on_window_event(|window, event| if let tauri::WindowEvent::Destroyed = event { window.state::<Arc<Service>>().stop_linking() })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Vado could not start")
         // Closing the window leaves Vado in the tray, working.
         .run(|_, event| if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event { api.prevent_exit() });
