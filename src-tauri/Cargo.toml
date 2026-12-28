@@ -1,0 +1,59 @@
+[package]
+name = "vado"
+version = "0.1.2"
+description = "One mouse and keyboard for a Windows PC and a Linux computer or Steam Deck"
+authors = ["Aidem12"]
+license = "BSD-3-Clause"
+edition = "2021"
+
+[lib]
+name = "vado"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vado-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+arboard = { version = "3", features = ["wayland-data-control"] }
+pem = "3"
+png = "0.18"
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+x509-parser = "0.18"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.61"
+features = [
+  "Devices_Bluetooth", "Devices_Bluetooth_Advertisement", "Devices_Radios", "Foundation", "Foundation_Collections", "Storage_Streams",
+  "Win32_Devices_Bluetooth", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation",
+  "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Magnification", "Win32_UI_WindowsAndMessaging",
+]
+
+# For the tests.
+[target.'cfg(windows)'.dev-dependencies.windows]
+version = "0.61"
+features = ["Win32_Security"]
+
+# The versions that Tauri already brings.
+[target.'cfg(target_os = "linux")'.dependencies]
+blocking = "1"
+gio = "0.22"
+libc = "0.2"
+zbus = "5"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

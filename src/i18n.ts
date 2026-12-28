@@ -1,0 +1,61 @@
+// User-facing text, in the language of the system. Without a translation, English is used.
+import type { Edge, Side, Use } from "./api";
+
+const en = {
+  connected: "Connected", hereNow: "You are using it now", ready: "Push the cursor against the edge to go to it", paused: "Paused", searching: "Looking for it…", over: { wifi: "WiFi or cable", bluetooth: "Bluetooth" },
+  took: (ms: number) => ms < 1 ? "under 1 ms" : `${ms} ms`, waitingFor: "Waiting for your PC", drivenNow: "Your PC is using this computer", drivenReady: "Your PC can use this computer",
+  noneDrives: "Link your Deck or your Linux computer to begin. Open Vado on it too.", noneObeys: "Link this computer with your PC to begin. Open Vado on it too.", link: "Link a computer", linkOther: "Link another computer",
+  where: "Where is it?", whereHint: "Click the side of your PC where the other screen is.", thisPc: "Your PC", sides: { left: "To the left", right: "To the right", top: "Above", bottom: "Below" } as Record<Side, string>,
+  edge: "Going past the edge", edges: { touch: "On touch", push: "Pushing", firm: "Pushing more" } as Record<Edge, string>,
+  edgesHint: { touch: "It goes over as soon as it reaches the edge.", push: "Keep pushing against the edge for a moment, so that you can use what is there, like a hidden taskbar.", firm: "Keep pushing against the edge for half a second." } as Record<Edge, string>,
+  speed: "Cursor speed there", clipboard: "Share the clipboard", clipboardHint: "Text and images that you copy go with the cursor to the other computer.",
+  pause: "Pause", pauseHint: "The cursor stays on this PC, for example while you play.", autostart: "Start with the computer", autostartHint: "Vado waits in the tray.",
+  shortcut: "Ctrl + Alt + J also takes you there, and brings you back from anywhere.", layout: "Letters follow the keyboard layout chosen on the other computer: use the same one on both.",
+  connection: "Connection", uses: { auto: "Automatic", wifi: "WiFi or cable", bluetooth: "Bluetooth" } as Record<Use, string>, usesHint: { auto: "The network, or else Bluetooth", wifi: "Never Bluetooth", bluetooth: "Without a network, a bit slower" } as Record<Use, string>,
+  notBonded: "To use Bluetooth when the network fails, prepare it once. Open Link a computer in Vado on the other computer, and press here.", prepare: "Prepare Bluetooth", noBluetooth: "Bluetooth is off or not available: only the network will be used.",
+  noHands: "Vado cannot move the mouse of this computer yet", noHandsHint: "Linux has to allow the virtual keyboard and mouse. It is done once and asks for your administrator password.", allow: "Allow", notAllowed: "It was not allowed. Your user needs an administrator password.",
+  unlink: "Unlink", unlinkTitle: (name: string) => `Unlink ${name}?`, unlinkBody: "They will not work together until you link them again.", cancel: "Cancel", ok: "Done", back: "Back",
+  linkTitle: "Link a computer", linkHint: "Open Vado on the other computer and choose Link a computer there too. It shows up here.", showHint: "Leave this screen open. In Vado on your PC, choose Link a computer and pick this one.",
+  again: "Search again", looking: "Searching…", noneFound: "Nothing found yet.", typeIt: "Not in the list? Type its address", address: "Address, like 192.168.1.20", badAddress: "Type an address like 192.168.1.20", connect: "Connect", myAddress: (ip: string) => `This computer: ${ip}`,
+  sameNumber: "Is it the same number on the other computer?", linkWith: (name: string) => `Link with ${name}`, yes: "Yes, it is the same", no: "No", wait: "Waiting for the other computer…", openIt: "Now open Link a computer in Vado on the other one. It goes on by itself.",
+  linked: (name: string) => `${name} is ready`, notLinked: "It was not linked", noServer: "Vado cannot wait for your PC: is it open twice?",
+  errors: {
+    unreachable: "It does not answer. Is it on, awake and with Vado open?", version: "Update Vado on both computers.", busy: "Another PC is using it.", no_hands: "Linux has not allowed the virtual keyboard and mouse. Open Vado there and press Allow.",
+    not_bonded: "Bluetooth is not ready between the two. Open Link a computer on the other one and try again.", pair_refused: "The numbers were not confirmed on both computers.", pair_closed: "Open Link a computer on the other one too.",
+    not_paired: "Link the computer again.", no_address: "The other computer did not say its Bluetooth address. Link it again.", not_found: "It is no longer there.",
+  } as Record<string, string>,
+  unknown: "Something went wrong.",
+};
+type Strings = typeof en;
+
+const es: Strings = {
+  connected: "Conectado", hereNow: "Lo estás usando ahora", ready: "Empuja el cursor contra el borde para ir allí", paused: "En pausa", searching: "Buscándolo…", over: { wifi: "WiFi o cable", bluetooth: "Bluetooth" },
+  took: ms => ms < 1 ? "menos de 1 ms" : `${ms} ms`, waitingFor: "Esperando a tu PC", drivenNow: "Tu PC está usando este equipo", drivenReady: "Tu PC puede usar este equipo",
+  noneDrives: "Vincula tu Deck o tu equipo con Linux para empezar. Abre Vado allí también.", noneObeys: "Vincula este equipo con tu PC para empezar. Abre Vado allí también.", link: "Vincular un equipo", linkOther: "Vincular otro equipo",
+  where: "¿Dónde está?", whereHint: "Haz clic en el lado de tu PC donde está la otra pantalla.", thisPc: "Tu PC", sides: { left: "A la izquierda", right: "A la derecha", top: "Arriba", bottom: "Abajo" },
+  edge: "Paso por el borde", edges: { touch: "Al tocarlo", push: "Empujando", firm: "Empujando más" },
+  edgesHint: { touch: "Pasa en cuanto llega al borde.", push: "Sigue empujando contra el borde un momento. Así puedes usar lo que hay ahí, como una barra de tareas oculta.", firm: "Sigue empujando contra el borde medio segundo." },
+  speed: "Velocidad del cursor allí", clipboard: "Compartir el portapapeles", clipboardHint: "El texto y las imágenes que copias van con el cursor al otro equipo.",
+  pause: "Pausar", pauseHint: "El cursor se queda en esta PC, por ejemplo mientras juegas.", autostart: "Iniciar con el equipo", autostartHint: "Vado espera en la bandeja.",
+  shortcut: "Ctrl + Alt + J también te lleva allí, y te trae de vuelta desde cualquier punto.", layout: "Las letras siguen la distribución de teclado elegida en el otro equipo: usa la misma en los dos.",
+  connection: "Conexión", uses: { auto: "Automática", wifi: "WiFi o cable", bluetooth: "Bluetooth" }, usesHint: { auto: "La red y, si falla, Bluetooth", wifi: "Nunca Bluetooth", bluetooth: "Sin red, algo más lento" },
+  notBonded: "Para usar Bluetooth cuando falle la red, prepáralo una vez. Abre Vincular un equipo en Vado, en el otro equipo, y pulsa aquí.", prepare: "Preparar Bluetooth", noBluetooth: "El Bluetooth está apagado o no está disponible: solo se usará la red.",
+  noHands: "Vado aún no puede mover el ratón de este equipo", noHandsHint: "Linux tiene que permitir el teclado y el ratón virtuales. Se hace una vez y pide tu contraseña de administrador.", allow: "Permitir", notAllowed: "No se permitió. Tu usuario necesita una contraseña de administrador.",
+  unlink: "Desvincular", unlinkTitle: name => `¿Desvincular ${name}?`, unlinkBody: "No funcionarán juntos hasta que los vincules de nuevo.", cancel: "Cancelar", ok: "Listo", back: "Volver",
+  linkTitle: "Vincular un equipo", linkHint: "Abre Vado en el otro equipo y elige Vincular un equipo también. Aparecerá aquí.", showHint: "Deja esta pantalla abierta. En Vado, en tu PC, elige Vincular un equipo y luego este.",
+  again: "Buscar de nuevo", looking: "Buscando…", noneFound: "Aún no aparece ninguno.", typeIt: "No aparece: escribir su dirección", address: "Dirección, como 192.168.1.20", badAddress: "Escribe una dirección como 192.168.1.20", connect: "Conectar", myAddress: ip => `Este equipo: ${ip}`,
+  sameNumber: "¿Sale el mismo número en el otro equipo?", linkWith: name => `Vincular con ${name}`, yes: "Sí, es el mismo", no: "No", wait: "Esperando al otro equipo…", openIt: "Ahora abre Vincular un equipo en Vado, en el otro equipo. Sigue solo.",
+  linked: name => `${name} quedó listo`, notLinked: "No se vinculó", noServer: "Vado no puede esperar a tu PC: ¿está abierto dos veces?",
+  errors: {
+    unreachable: "No responde. ¿Está encendido, despierto y con Vado abierto?", version: "Actualiza Vado en los dos equipos.", busy: "Otra PC lo está usando.", no_hands: "Linux no ha permitido el teclado y el ratón virtuales. Abre Vado allí y pulsa Permitir.",
+    not_bonded: "El Bluetooth no está preparado entre los dos. Abre Vincular un equipo en el otro e inténtalo de nuevo.", pair_refused: "No se confirmó el número en los dos equipos.", pair_closed: "Abre también Vincular un equipo en el otro.",
+    not_paired: "Vincula el equipo de nuevo.", no_address: "El otro equipo no dijo su dirección Bluetooth. Vincúlalo de nuevo.", not_found: "Ya no está.",
+  },
+  unknown: "Algo salió mal.",
+};
+
+// The app says it (main.rs), so that the window and the tray always agree.
+const spanish = (window as { vadoSpanish?: boolean }).vadoSpanish ?? /^es\b/i.test(navigator.language);
+document.documentElement.lang = spanish ? "es" : "en";
+export const t: Strings = spanish ? es : en;
+export const errorText = (code: unknown) => t.errors[String(code)] ?? t.unknown;

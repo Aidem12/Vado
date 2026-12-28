@@ -1,0 +1,381 @@
+//! Two computers on this one: one drives and the other one obeys, on 127.0.0.x.
+use serde_json::{json, Value};
+use std::io;
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU16, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use vado::border::{Border, Item, Rect};
+use vado::clipboard::{from_png, to_png, Board, Clip};
+use vado::input::Event;
+use vado::keys;
+use vado::service::{Role, Service, Settings};
+use vado::session::Hands;
+
+static PORT: AtomicU16 = AtomicU16::new(48800);
+type Middle = Arc<Mutex<Vec<(TcpStream, TcpStream, Arc<Mutex<()>>)>>>;
+type Done = Arc<Mutex<Vec<(Instant, Event)>>>;
+
+struct Pretend(Done);
+impl Hands for Pretend {
+    fn does(&mut self, event: Event) -> io::Result<()> {
+        self.0.lock().unwrap().push((Instant::now(), event));
+        Ok(())
+    }
+}
+
+/// What is on a clipboard, and how many times it was put there from the other computer.
+type Paper = Arc<Mutex<(Option<Clip>, u32)>>;
+struct Pretended(Paper);
+impl Board for Pretended {
+    fn get(&mut self) -> Option<Clip> {
+        self.0.lock().unwrap().0.clone()
+    }
+    fn set(&mut self, clip: &Clip) -> Result<(), String> {
+        let mut paper = self.0.lock().unwrap();
+        *paper = (Some(clip.clone()), paper.1 + 1);
+        Ok(())
+    }
+}
+
+struct Two { papers: [Paper; 2], pc: Arc<Service>, deck: Arc<Service>, done: Done, size: Arc<Mutex<(u16, u16)>>, able: Arc<Mutex<bool>>, port: u16 }
+
+fn settings(name: &str, role: Role, host: &'static str, port: u16) -> Settings {
+    let folder = std::env::temp_dir().join(format!("vado-test-{port}-{name}"));
+    let _ = std::fs::remove_dir_all(&folder);
+    Settings { name: name.into(), kind: if role == Role::Drives { "windows" } else { "deck" }, role, folder, port, host: Some(host), bluetooth: false, hands: Box::new(|| Err(io::ErrorKind::Unsupported.into())), size: Box::new(|| (1280, 800)), board: Box::new(|| Err("none".into())) }
+}
+
+fn two() -> Two {
+    let port = PORT.fetch_add(4, SeqCst);
+    let (done, size, able) = (Done::default(), Arc::new(Mutex::new((1280, 800))), Arc::new(Mutex::new(true)));
+    let mut there = settings("deck", Role::Obeys, "127.0.0.2", port);
+    let (hands, now, can) = (done.clone(), size.clone(), able.clone());
+    there.hands = Box::new(move || if *can.lock().unwrap() { Ok(Box::new(Pretend(hands.clone()))) } else { Err(io::ErrorKind::PermissionDenied.into()) });
+    there.size = Box::new(move || *now.lock().unwrap());
+    let papers: [Paper; 2] = Default::default();
+    let mut here = settings("pc", Role::Drives, "127.0.0.1", port);
+    for (one, paper) in [&mut here, &mut there].into_iter().zip(&papers) {
+        let paper = paper.clone();
+        one.board = Box::new(move || Ok(Box::new(Pretended(paper))));
+    }
+    let (pc, deck) = (Service::new(here).unwrap(), Service::new(there).unwrap());
+    pc.start();
+    deck.start();
+    Two { papers, pc, deck, done, size, able, port }
+}
+
+fn until(what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(12);
+    while !done() {
+        assert!(Instant::now() < end, "timed out: {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn stage(one: &Service) -> Value {
+    one.state()["linking"]["stage"].clone()
+}
+
+impl Two {
+    fn link(&self, answers: (bool, bool)) {
+        self.deck.start_linking();
+        self.pc.start_linking();
+        assert_eq!(stage(&self.deck), "show");
+        until("searching", || self.pc.state()["linking"]["looking"] == json!(false));
+        self.pc.pair_with("127.0.0.2".into(), self.port).unwrap();
+        until("the codes", || stage(&self.pc) == "code" && stage(&self.deck) == "code");
+        assert_eq!(self.pc.state()["linking"]["code"], self.deck.state()["linking"]["code"]);
+        self.pc.answer_linking(answers.0);
+        self.deck.answer_linking(answers.1);
+        let over = |one: &Service| stage(one) == "done" || stage(one) == "failed";
+        until("the end of the linking", || over(&self.pc) && over(&self.deck));
+    }
+    fn close(&self) {
+        self.pc.stop_linking();
+        self.deck.stop_linking();
+    }
+    fn connected(&self) {
+        until("the connection", || self.pc.desk.ready() && !self.deck.state()["session"].is_null());
+    }
+    /// From now on it goes through the middle.
+    fn through(&self, rate: u32) -> Middle {
+        let links = middle("127.0.0.3", self.port, "127.0.0.2", rate);
+        let id = self.deck.me.id.clone();
+        let mut peer = self.pc.peers.get(&id).unwrap();
+        peer.addresses = vec!["127.0.0.3".into()];
+        self.pc.forget(&id);
+        until("disconnecting", || !self.pc.desk.ready() && self.deck.state()["session"].is_null());
+        self.pc.peers.add(peer);
+        self.connected();
+        links
+    }
+    fn say(&self, event: Event) {
+        self.pc.desk.says.send(Item::Event(event)).unwrap();
+    }
+    fn did(&self) -> Vec<Event> {
+        self.done.lock().unwrap().iter().map(|one| one.1).collect()
+    }
+}
+
+#[test]
+fn links_connects_and_drives() {
+    let two = two();
+    two.link((true, true));
+    assert_eq!((stage(&two.pc), stage(&two.deck)), (json!("done"), json!("done")));
+    two.close();
+    two.connected();
+    assert_eq!(two.pc.desk.size(), (1280, 800));
+    two.say(Event::Enter);
+    until("being used", || two.deck.state()["session"]["here"] == json!(true));
+    // All the keys arrive, in order, among many movements, which are joined; the last place always arrives.
+    for at in 0..2000u16 {
+        two.say(Event::Move { x: at, y: at });
+        if at % 100 == 0 {
+            two.say(Event::Key { code: at / 100 + 1, down: true });
+        }
+    }
+    two.say(Event::Wheel { x: 0, y: -120 });
+    until("the wheel", || two.did().contains(&Event::Wheel { x: 0, y: -120 }));
+    let did = two.did();
+    let keys: Vec<_> = did.iter().filter_map(|event| if let Event::Key { code, .. } = event { Some(*code) } else { None }).collect();
+    assert_eq!(keys, (1..=20).collect::<Vec<_>>());
+    assert_eq!(did.iter().rev().find(|event| matches!(event, Event::Move { .. })), Some(&Event::Move { x: 1999, y: 1999 }));
+    two.say(Event::Leave);
+    until("letting go", || two.did().last() == Some(&Event::Leave) && two.deck.state()["session"]["here"] == json!(false));
+    until("how long it takes", || two.pc.state()["session"]["took"].is_number());
+    // A monitor was plugged in.
+    *two.size.lock().unwrap() = (3200, 1080);
+    until("the new size", || two.pc.desk.size() == (3200, 1080));
+    two.pc.forget(two.deck.me.id.as_str());
+    until("unlinking", || !two.pc.desk.ready() && two.deck.state()["session"].is_null());
+}
+
+#[test]
+fn it_is_fast() {
+    let two = two();
+    two.link((true, true));
+    two.close();
+    two.connected();
+    let mut all = vec![];
+    for at in 1..=200u16 {
+        let sent = Instant::now();
+        two.say(Event::Move { x: at, y: 0 });
+        let mine = |one: &&(Instant, Event)| one.1 == Event::Move { x: at, y: 0 };
+        until("the movement", || two.done.lock().unwrap().iter().any(|one| mine(&one)));
+        all.push(two.done.lock().unwrap().iter().find(mine).unwrap().0 - sent);
+        thread::sleep(Duration::from_millis(3));
+    }
+    all.sort();
+    println!("from one computer to the other: half under {:?}, 95 of 100 under {:?}, the worst {:?}", all[100], all[190], all[199]);
+    assert!(all[100] < Duration::from_millis(8), "{:?}", all[100]);
+}
+
+#[test]
+fn what_is_copied_goes_with_the_cursor() {
+    let two = two();
+    two.link((true, true));
+    two.close();
+    two.connected();
+    let [pc, deck] = &two.papers;
+    let text = |text: &str| Clip { image: false, data: text.as_bytes().to_vec() };
+    let copy = |paper: &Paper, clip: &Clip| paper.lock().unwrap().0 = Some(clip.clone());
+    let has = |paper: &Paper, clip: &Clip| paper.lock().unwrap().0.as_ref() == Some(clip);
+    let calm = || thread::sleep(Duration::from_millis(400));
+    copy(pc, &text("ñandú ✓\nof five bytes and more"));
+    calm();
+    assert!(deck.lock().unwrap().0.is_none(), "only with the cursor");
+    // The desk says whether the cursor is away, which here nobody moves.
+    two.say(Event::Enter);
+    until("the text", || has(deck, &text("ñandú ✓\nof five bytes and more")));
+    two.say(Event::Leave);
+    calm();
+    two.say(Event::Enter);
+    calm();
+    assert_eq!((pc.lock().unwrap().1, deck.lock().unwrap().1), (0, 1), "what they already have does not travel again");
+    copy(deck, &text("back"));
+    two.say(Event::Leave);
+    until("the text of the other one", || has(pc, &text("back")));
+    // A large image, like a screenshot, and meanwhile the mouse and the keys go on.
+    let mut seed = 7u32;
+    let rgba: Vec<u8> = (0..1280 * 800 * 4).map(|_| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 24) as u8 }).collect();
+    let image = Clip { image: true, data: to_png(1280, 800, &rgba).unwrap() };
+    assert!(from_png(&image.data).unwrap() == (1280, 800, rgba));
+    copy(pc, &image);
+    let began = Instant::now();
+    two.say(Event::Enter);
+    let mut worst = Duration::ZERO;
+    let mut at = 0;
+    while !has(deck, &image) {
+        at += 1;
+        let sent = Instant::now();
+        two.say(Event::Key { code: at % 200 + 1, down: at / 200 % 2 == 0 });
+        until("a key meanwhile", || two.did().iter().filter(|event| matches!(event, Event::Key { .. })).count() == at as usize);
+        worst = worst.max(sent.elapsed());
+        thread::sleep(Duration::from_millis(5));
+        assert!(began.elapsed() < Duration::from_secs(20));
+    }
+    println!("{} KB in {:?}, and the slowest key took {worst:?} among {at}", image.data.len() / 1024, began.elapsed());
+    assert!(at > 20 && worst < Duration::from_millis(60), "{at} {worst:?}");
+    two.say(Event::Leave);
+    // Not when the person does not want it, in either direction.
+    two.pc.share(false).unwrap();
+    copy(pc, &text("mine"));
+    two.say(Event::Enter);
+    calm();
+    assert!(has(deck, &image));
+    copy(deck, &text("yours"));
+    two.say(Event::Leave);
+    calm();
+    assert!(has(pc, &text("mine")));
+}
+
+#[test]
+fn not_without_both_answers() {
+    for answers in [(true, false), (false, true)] {
+        let two = two();
+        two.link(answers);
+        assert_eq!((stage(&two.pc), stage(&two.deck)), (json!("failed"), json!("failed")), "{answers:?}");
+        assert!(two.pc.peers.all().is_empty() && two.deck.peers.all().is_empty());
+    }
+}
+
+#[test]
+fn says_when_linux_does_not_allow_it_and_goes_on_when_it_does() {
+    let two = two();
+    *two.able.lock().unwrap() = false;
+    two.link((true, true));
+    two.close();
+    until("the reason", || two.pc.state()["trouble"] == json!("no_hands"));
+    assert!(!two.pc.desk.ready());
+    *two.able.lock().unwrap() = true;
+    two.connected();
+    assert!(two.pc.state()["trouble"].is_null());
+}
+
+/// Between the two, so that it can be cut or go silent. `rate` is how many KB pass each second, or 0 for all.
+fn middle(listen: &'static str, port: u16, to: &'static str, rate: u32) -> Middle {
+    let door = TcpListener::bind((listen, port)).unwrap();
+    let all = Arc::new(Mutex::new(vec![]));
+    let list = all.clone();
+    thread::spawn(move || for sock in door.incoming().flatten() {
+        let Ok(other) = TcpStream::connect((to, port)) else { continue };
+        let pass = Arc::new(Mutex::new(()));
+        list.lock().unwrap().push((sock.try_clone().unwrap(), other.try_clone().unwrap(), pass.clone()));
+        for (mut from, mut to) in [(sock.try_clone().unwrap(), other.try_clone().unwrap()), (other, sock)] {
+            let pass = pass.clone();
+            thread::spawn(move || {
+                let mut data = [0; 4096];
+                while let Ok(count) = io::Read::read(&mut from, &mut data) {
+                    let _pass = pass.lock().unwrap();
+                    if rate > 0 {
+                        thread::sleep(Duration::from_secs_f64(count as f64 / 1024.0 / rate as f64));
+                    }
+                    if count == 0 || io::Write::write_all(&mut to, &data[..count]).is_err() {
+                        break;
+                    }
+                }
+                let _ = to.shutdown(Shutdown::Both);
+            });
+        }
+    });
+    all
+}
+
+#[test]
+fn a_cut_or_a_silence_lets_go_and_it_comes_back() {
+    let two = two();
+    two.link((true, true));
+    two.pc.stop_linking();
+    let links = two.through(0);
+    let held = |two: &Two| { two.say(Event::Key { code: 30, down: true }); until("the key", || two.did().last() == Some(&Event::Key { code: 30, down: true })); };
+    held(&two);
+    let last = links.lock().unwrap().pop().unwrap();
+    let _ = (last.0.shutdown(Shutdown::Both), last.1.shutdown(Shutdown::Both));
+    until("letting go after a cut", || two.did().last() == Some(&Event::Leave));
+    until("noticing the cut", || links.lock().unwrap().len() > 0);
+    two.connected();
+    // As when WiFi goes away: nothing is closed, and nothing arrives. With the cursor there, it is noticed soon.
+    let mut border = Border::new(&two.pc.desk);
+    for code in [keys::CTRL[0], keys::ALT, keys::J] {
+        border.key(Some(code), true, (5, 5), &[Rect { left: 0, top: 0, right: 1920, bottom: 1080 }]);
+    }
+    assert!(two.pc.desk.away());
+    held(&two);
+    let last = links.lock().unwrap().pop().unwrap();
+    let silence = last.2.lock().unwrap();
+    let began = Instant::now();
+    until("noticing the silence", || !two.pc.desk.ready());
+    assert!(began.elapsed() < Duration::from_millis(3500), "{:?}", began.elapsed());
+    until("letting go after a silence", || two.did().last() == Some(&Event::Leave));
+    drop(silence);
+    two.connected();
+}
+
+#[test]
+fn a_pause_of_the_network_cuts_nothing_while_the_cursor_is_at_home() {
+    let two = two();
+    two.link((true, true));
+    two.close();
+    let links = two.through(0);
+    let pass = links.lock().unwrap().last().unwrap().2.clone();
+    let silence = pass.lock().unwrap();
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(4) {
+        assert!(two.pc.desk.ready(), "cut after {:?}", began.elapsed());
+        thread::sleep(Duration::from_millis(50));
+    }
+    drop(silence);
+    two.say(Event::Move { x: 3, y: 4 });
+    until("the movement after the pause", || two.did().contains(&Event::Move { x: 3, y: 4 }));
+    thread::sleep(Duration::from_secs(1));
+    assert!(two.pc.desk.ready() && links.lock().unwrap().len() == 1);
+}
+
+/// An image of `size` noisy pixels, which cannot be made smaller.
+fn noise(width: usize, height: usize) -> Clip {
+    let mut seed = 7u32;
+    let rgba: Vec<u8> = (0..width * height * 4).map(|_| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 24) as u8 }).collect();
+    Clip { image: true, data: to_png(width, height, &rgba).unwrap() }
+}
+
+/// A large image over a poor WiFi, one way and the other: it takes long, but nothing is cut and the mouse goes on.
+fn slowly(back: bool) {
+    let two = two();
+    two.link((true, true));
+    two.close();
+    let links = two.through(200);
+    let image = noise(550, 550);
+    let [pc, deck] = &two.papers;
+    let (from, to) = if back { (deck, pc) } else { (pc, deck) };
+    from.lock().unwrap().0 = Some(image.clone());
+    two.say(Event::Enter);
+    if back {
+        two.say(Event::Leave);
+    }
+    let began = Instant::now();
+    let (mut worst, mut at) = (Duration::ZERO, 0);
+    while to.lock().unwrap().0.as_ref() != Some(&image) {
+        at += 1;
+        let sent = Instant::now();
+        two.say(Event::Move { x: at, y: 7 });
+        until("a movement meanwhile", || two.did().contains(&Event::Move { x: at, y: 7 }));
+        worst = worst.max(sent.elapsed());
+        thread::sleep(Duration::from_millis(50));
+        assert!(links.lock().unwrap().len() == 1, "it was cut after {:?}", began.elapsed());
+        assert!(began.elapsed() < Duration::from_secs(30));
+    }
+    println!("back {back}: {} KB in {:?}, the slowest movement {worst:?}", image.data.len() / 1024, began.elapsed());
+    assert!(worst < Duration::from_millis(700), "{worst:?}");
+}
+
+#[test]
+fn a_large_image_there_over_a_poor_network() {
+    slowly(false);
+}
+
+#[test]
+fn a_large_image_back_over_a_poor_network() {
+    slowly(true);
+}

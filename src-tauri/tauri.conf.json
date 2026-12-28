@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vado",
+  "identifier": "io.github.aidem12.vado",
+  "build": { "beforeDevCommand": "npm run dev", "beforeBuildCommand": "npm run build", "devUrl": "http://localhost:1431", "frontendDist": "../dist" },
+  "app": {
+    "windows": [],
+    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost" }
+  },
+  "bundle": {
+    "active": true, "targets": ["nsis"], "icon": ["icons/icon.ico"], "publisher": "Aidem12", "shortDescription": "One mouse and keyboard for Windows and Linux",
+    "windows": { "nsis": { "installMode": "perMachine", "installerIcon": "icons/icon.ico", "languages": ["English", "Spanish"], "installerHooks": "installer.nsh" } }
+  }
+}
