@@ -40,6 +40,25 @@ To uninstall on Linux, right-click Vado in the applications menu. What was linke
 - Update both computers: with different versions they still connect, but maybe without the clipboard or files.
 - When something fails, `vado.log` says why, and `vado.old.log` is the one from the time before. They are in `%LOCALAPPDATA%\io.github.aidem12.vado\vado` on Windows and in `~/.local/share/io.github.aidem12.vado/vado` on Linux. **Do not share `device.key`**, which is next to them.
 
+## When it disconnects or the cursor is slow
+
+When `vado.log` says `it no longer answers` again and again, and the internet is fine, look at the WiFi of the Linux computer. On a Steam Deck there were two causes:
+
+- **The router moves it between 5 and 2.4 GHz**, because both have the same name (*Band Steering* or *Smart Connect*). After that, the PC could not reach the Deck for close to a minute. `journalctl -b _COMM=wpa_supplicant | grep WNM` shows those requests.
+- **Linux looks for a better antenna** because the signal is weak, and the cursor is slow for some seconds each time. `timeout 30 iw event -t | grep scan` shows it: two searches or more in that time are too many.
+
+A network with a name of its own for 5 GHz, for both computers, avoids the first one. Fixing the band and the antenna in Linux avoids both, except when the router insists and disconnects it. With NetworkManager, where `NAME` is the network:
+
+    nmcli connection modify "NAME" 802-11-wireless.band a
+    nmcli connection up "NAME"
+    iw dev wlan0 link
+    nmcli connection modify "NAME" 802-11-wireless.bssid ADDRESS
+    nmcli connection up "NAME"
+
+`ADDRESS` is the one after `Connected to` in the third line. Then there is no WiFi where that antenna does not reach, so do not fix it with repeaters at home. To undo it, use `""` in place of `a` and of `ADDRESS`, and connect again.
+
+A cable for the PC also helps, because then only one of the two uses the WiFi.
+
 ## Build
 
 Windows: Node, Rust and the Visual Studio build tools. `npm ci`, then `npx tauri build`.
